@@ -1,6 +1,4 @@
-/*
-Place this file in /Home and change anything you want.
-*/
+// Place this file in /Home and change anything you want.
 
 
 U0 TimeIns()
