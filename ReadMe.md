@@ -6,9 +6,9 @@ and boot.  TempleOS files are compressed and the source code can only be
 compiled by the TempleOS compiler... which is available when you boot
 the CD/DVD.  TempleOS is 100% open source with all source present.
 
-TempleOS is 64-bit and will not run on 32-bit hardware.
+- TempleOS is 64-bit and will not run on 32-bit hardware.
 
-### TempleOS **requires** 512 MB of RAM minimum.
+- TempleOS **requires** 512 MB of RAM minimum.
 
 TempleOS may require you to enter I/O port addresses for the CD/DVD drive
 and the hard drive.  In Windows, you can find I/O port info in the
