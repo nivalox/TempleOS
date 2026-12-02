@@ -1,5 +1,5 @@
 #!/bin/bash
 
-#This prints fifty random words.
+# This prints fifty random words.
 
 echo "$(shuf -n 50 /usr/share/dict/words --random-source=/dev/urandom | tr '\n' ' ')"
