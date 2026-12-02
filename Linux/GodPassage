@@ -1,6 +1,6 @@
 #!/bin/bash
 
-#This prints a random Bible passage.
+# This prints a random Bible passage.
 
 if [ ! -f Bible.TXT ]; then
     echo "Downloading Bible.TXT..."
