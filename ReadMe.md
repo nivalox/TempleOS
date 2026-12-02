@@ -8,7 +8,7 @@ the CD/DVD.  TempleOS is 100% open source with all source present.
 
 TempleOS is 64-bit and will not run on 32-bit hardware.
 
-TempleOS requires 512 Meg of RAM minimum.
+### TempleOS **requires** 512 MB of RAM minimum.
 
 TempleOS may require you to enter I/O port addresses for the CD/DVD drive
 and the hard drive.  In Windows, you can find I/O port info in the
