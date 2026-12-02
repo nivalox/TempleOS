@@ -1,5 +1,4 @@
-//Place this file in /Home and change
-//anything you want.
+// Place this file in /Home and change anything you want.
 
 //This makes your keyboard fast
 KbdTypeMatic(0);
