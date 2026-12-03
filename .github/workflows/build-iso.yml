@@ -1,0 +1,69 @@
+# Build ISO
+# Boots a TempleOS HDD image in QEMU, builds the ISO inside it, and uploads it
+# as a workflow artifact. Download it from the run page and publish it yourself.
+#
+# One time setup, see Misc/CIBuild.HC: attach a TempleOS install image to a
+# release tagged "ci-base" as base.img.xz.
+
+name: Build ISO
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 mtools dosfstools fdisk socat xz-utils
+
+      - name: Fetch base image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download ci-base -p base.img.xz
+          xz -d base.img.xz
+
+      - name: Make CI drive holding the repo
+        run: |
+          truncate -s 1G ci.img
+          echo 'start=2048, type=c' | sfdisk ci.img
+          mformat -i ci.img@@1M -T 2095104 -h 255 -s 63 -F -v CI ::
+          mkdir -p stage/repo
+          rsync -a --exclude .git --exclude .github ./ stage/repo/
+          mcopy -s -i ci.img@@1M stage/repo ::/
+
+      - name: Build in QEMU
+        run: |
+          mkdir -p out
+          qemu-system-x86_64 -m 2048 -accel kvm -accel tcg \
+            -drive file=base.img,format=raw,if=ide,index=0 \
+            -drive file=ci.img,format=raw,if=ide,index=1 \
+            -monitor unix:/tmp/mon,server,nowait \
+            -display none -no-reboot &
+          QPID=$!
+          # Keep a recent screenshot so a failed run can be debugged
+          ( while kill -0 $QPID 2>/dev/null; do
+              sleep 30
+              echo "screendump out/screen.ppm" | socat - UNIX-CONNECT:/tmp/mon >/dev/null 2>&1 || true
+            done ) &
+          # CIBuild.HC calls Reboot when done, and -no-reboot turns that into an exit
+          timeout 40m tail --pid=$QPID -f /dev/null || { kill $QPID; echo "Timed out"; }
+
+      - name: Extract ISO
+        run: |
+          mcopy -i ci.img@@1M ::/OUT.ISO out/TempleOS.iso
+          mcopy -i ci.img@@1M ::/CI.LOG out/ci.log || true
+          ls -l out
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: templeos-iso
+          path: out/
