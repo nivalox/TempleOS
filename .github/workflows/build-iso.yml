@@ -2,13 +2,17 @@
 # Boots a TempleOS HDD image in QEMU, builds the ISO inside it, and uploads it
 # as a workflow artifact. Download it from the run page and publish it yourself.
 #
-# One time setup, see Misc/CIBuild.HC: attach a TempleOS install image to a
-# release tagged "ci-base" as base.img.xz.
+# One time setup: run the Make Base Image workflow first. It publishes the
+# TempleOS install image as a release tagged "ci-base" (base.img.xz).
 
 name: Build ISO
 
 on:
   workflow_dispatch:
+    inputs:
+      drive_letter:
+        description: Drive letter TempleOS gives the CI disk
+        default: E
 
 jobs:
   build:
@@ -17,16 +21,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Make output dir
+        run: mkdir -p out
+
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 mtools dosfstools fdisk socat xz-utils
+          sudo apt-get install -y qemu-system-x86 mtools dosfstools fdisk imagemagick xz-utils
 
       - name: Fetch base image
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download ci-base -p base.img.xz
+          if ! gh release download ci-base -p base.img.xz; then
+            echo "::error::No 'ci-base' release with base.img.xz found. Create a release tagged ci-base and attach your TempleOS install image as base.img.xz (see Misc/CIBuild.HC)."
+            exit 1
+          fi
           xz -d base.img.xz
 
       - name: Make CI drive holding the repo
@@ -36,24 +46,82 @@ jobs:
           mformat -i ci.img@@1M -T 2095104 -h 255 -s 63 -F -v CI ::
           mkdir -p stage/repo
           rsync -a --exclude .git --exclude .github ./ stage/repo/
+          sed -i 's/^#define CI_DRV .*/#define CI_DRV "${{ inputs.drive_letter }}"/' stage/repo/Misc/CIBuild.HC
           mcopy -s -i ci.img@@1M stage/repo ::/
 
       - name: Build in QEMU
         run: |
-          mkdir -p out
+          mkdir -p out/shots
           qemu-system-x86_64 -m 2048 -accel kvm -accel tcg \
             -drive file=base.img,format=raw,if=ide,index=0 \
             -drive file=ci.img,format=raw,if=ide,index=1 \
             -monitor unix:/tmp/mon,server,nowait \
             -display none -no-reboot &
-          QPID=$!
-          # Keep a recent screenshot so a failed run can be debugged
-          ( while kill -0 $QPID 2>/dev/null; do
-              sleep 30
-              echo "screendump out/screen.ppm" | socat - UNIX-CONNECT:/tmp/mon >/dev/null 2>&1 || true
-            done ) &
-          # CIBuild.HC calls Reboot when done, and -no-reboot turns that into an exit
-          timeout 40m tail --pid=$QPID -f /dev/null || { kill $QPID; echo "Timed out"; }
+          export QPID=$!
+          cat > keys.py <<'PY'
+          import os, socket, sys, time
+
+          SHIFT = {'"': 'apostrophe', ':': 'semicolon', '(': '9', ')': '0', '_': 'minus',
+                   '<': 'comma', '>': 'dot', '+': 'equal', '%': '5', '*': '8', '?': 'slash'}
+          PLAIN = {'/': 'slash', '.': 'dot', ';': 'semicolon', "'": 'apostrophe', ',': 'comma',
+                   '=': 'equal', '-': 'minus', ' ': 'spc', '\n': 'ret'}
+          pid = int(os.environ['QPID'])
+          shots = 0
+
+          def alive():
+              try:
+                  with open('/proc/%d/stat' % pid) as f:
+                      return f.read().rsplit(')', 1)[1].split()[0] != 'Z'
+              except OSError:
+                  return False
+
+          def mon(cmd):
+              try:
+                  s = socket.socket(socket.AF_UNIX)
+                  s.connect('/tmp/mon')
+                  s.settimeout(1)
+                  try: s.recv(4096)
+                  except Exception: pass
+                  s.sendall((cmd + '\n').encode())
+                  time.sleep(0.15)
+                  s.close()
+              except Exception as e:
+                  print('monitor:', e)
+
+          def key(c):
+              if c.isupper(): return 'shift-' + c.lower()
+              if c in SHIFT: return 'shift-' + SHIFT[c]
+              return PLAIN.get(c, c)
+
+          def typ(text):
+              for c in text:
+                  mon('sendkey ' + key(c))
+                  time.sleep(0.12)
+
+          def shot():
+              global shots
+              mon('screendump out/shots/%03d.ppm' % shots)
+              shots += 1
+
+          def wait(sec):
+              end = time.time() + sec
+              while time.time() < end and alive():
+                  shot()
+                  time.sleep(min(30, max(0, end - time.time())))
+          PY
+          cat > run.py <<'PY'
+          exec(open('keys.py').read())
+          wait(20)
+          typ('c')                 # Pick partition C if the boot loader asks
+          wait(90)
+          typ('n')                 # No to the first-boot tour
+          wait(5)
+          typ('ExeFile("${{ inputs.drive_letter }}:/repo/Misc/CIBuild.HC");\n')
+          wait(2400)               # CIBuild.HC reboots when done, which ends QEMU
+          PY
+          timeout 45m python3 run.py || true
+          kill $QPID 2>/dev/null || true
+          mogrify -format png out/shots/*.ppm && rm out/shots/*.ppm
 
       - name: Extract ISO
         run: |
@@ -67,3 +135,4 @@ jobs:
         with:
           name: templeos-iso
           path: out/
+          if-no-files-found: ignore
