@@ -46,7 +46,8 @@ jobs:
           # Format the partition (starts at sector 2048, 2095104 sectors = 1047552 KB)
           mkfs.fat -F 32 -n CI --offset 2048 ci.img 1047552
           mkdir -p stage/repo
-          rsync -a --exclude .git --exclude .github ./ stage/repo/
+          # Only the source, the 2 GB base image sits in the same folder
+          rsync -a --exclude .git --exclude .github --exclude 'base.img*' --exclude ci.img --exclude stage --exclude mnt --exclude out ./ stage/repo/
           # Write the in-VM build script here, so the repo does not need to contain it
           mkdir -p stage/repo/Misc
           cat > stage/repo/Misc/CIBuild.HC <<'HC'
