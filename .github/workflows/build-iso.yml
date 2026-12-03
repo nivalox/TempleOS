@@ -168,9 +168,10 @@ jobs:
           cat > run.py <<'PY'
           exec(open('keys.py').read())
           wait(20)
-          typ('c')                 # Pick partition C if the boot loader asks
+          typ('1')                 # Boot loader menu: 1 is Drive C
           wait(90)
-          typ('n')                 # No to the first-boot tour
+          typ('n\n')               # No to the first-boot tour, Enter is harmless if there is none
+          wait(10)
           wait(5)
           typ('ExeFile("${{ inputs.drive_letter }}:/repo/Misc/CIBuild.HC");\n')
           wait(2400)               # CIBuild.HC reboots when done, which ends QEMU
