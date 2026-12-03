@@ -33,8 +33,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release download ci-base -p base.img.xz; then
-            echo "::error::No 'ci-base' release with base.img.xz found. Create a release tagged ci-base and attach your TempleOS install image as base.img.xz (see Misc/CIBuild.HC)."
+          if ! gh release download ci-base -p base.img.xz --repo "$GITHUB_REPOSITORY"; then
+            echo "::error::No 'ci-base' release with base.img.xz found. Create a release tagged ci-base and attach your TempleOS install image as base.img.xz  Run the Make Base Image workflow to create it."
             exit 1
           fi
           xz -d base.img.xz
@@ -43,9 +43,58 @@ jobs:
         run: |
           truncate -s 1G ci.img
           echo 'start=2048, type=c' | sfdisk ci.img
-          mformat -i ci.img@@1M -T 2095104 -h 255 -s 63 -F -v CI ::
+          # Format the partition (starts at sector 2048, 2095104 sectors = 1047552 KB)
+          mkfs.fat -F 32 -n CI --offset 2048 ci.img 1047552
           mkdir -p stage/repo
           rsync -a --exclude .git --exclude .github ./ stage/repo/
+          # Write the in-VM build script here, so the repo does not need to contain it
+          mkdir -p stage/repo/Misc
+          cat > stage/repo/Misc/CIBuild.HC <<'HC'
+          // CI Build
+          // Run inside TempleOS by the GitHub workflow in .github/workflows/build-iso.yml.
+          // Copies the repo from the CI drive, builds the ISO, copies it back and reboots.
+          //
+          // The workflow sets CI_DRV to the drive letter TempleOS gives the CI disk, and
+          // types the command that runs this file after boot. No setup on the base image.
+
+          #define CI_DRV "D"
+          #define CI_LOG CI_DRV ":/CI.LOG"
+
+          U0 CILog(U8 *msg)
+          {
+            "%s\n",msg;
+            FileWrite(CI_LOG,msg,StrLen(msg)); // Replaced each time, so it keeps the last stage
+          }
+
+          U0 CIBuild()
+          {
+            U8 *dirs[8]={"Adam","Apps","Compiler","Demo","Doc","Downloads","Kernel","Misc"};
+            U8 *src,*dst;
+            I64 i;
+            try {
+              CILog("Copy repo");
+              Copy(CI_DRV ":/repo/*","C:/");
+              for (i=0;i<8;i++) {
+                src=MStrPrint("%s:/repo/%s",CI_DRV,dirs[i]);
+                dst=MStrPrint("C:/%s",dirs[i]);
+                CopyTree(src,dst);
+                Free(src);
+                Free(dst);
+              }
+              CILog("Build ISO");
+              ExeFile("C:/Misc/DoDistro"); // Writes /Tmp/MyDistro.ISO.C
+              CILog("Copy ISO out");
+              Copy("C:/Tmp/MyDistro.ISO.C",CI_DRV ":/OUT.ISO");
+              CILog("Done");
+            } catch {
+              CILog("Failed");
+              PutExcept;
+            }
+            Reboot; // QEMU runs with -no-reboot, so this ends the job
+          }
+
+          CIBuild;
+          HC
           sed -i 's/^#define CI_DRV .*/#define CI_DRV "${{ inputs.drive_letter }}"/' stage/repo/Misc/CIBuild.HC
           mcopy -s -i ci.img@@1M stage/repo ::/
 
