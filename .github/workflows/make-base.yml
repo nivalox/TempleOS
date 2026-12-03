@@ -114,8 +114,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete ci-base -y --cleanup-tag || true
-          gh release create ci-base base.img.xz --title "CI base image" \
+          gh release delete ci-base -y --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
+          gh release create ci-base base.img.xz --repo "$GITHUB_REPOSITORY" --title "CI base image" \
             --notes "TempleOS install used by build-iso.yml. Made by Make Base Image."
 
       - name: Upload screenshots
