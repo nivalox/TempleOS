@@ -1,4 +1,4 @@
-//Makes a mesh ball.
+// Makes a mesh ball.
 
 #define VERTICES_NUM	1024
 #define TRIS_NUM	1024
@@ -95,8 +95,8 @@ public U8 *BallGen()
     r=bd2.radius;
     n=bd2.n_lattitude;
     m=bd2.n_longitude;
-    d_a1=2*ã/n/4;
-    d_a2=2*ã/m/2;
+    d_a1=2*Ã£/n/4;
+    d_a2=2*Ã£/m/2;
     for (j=-n;j<n;j++) {
       r1=r*Cos( j   *d_a1);
       r2=r*Cos((j+1)*d_a1);
