@@ -1,3 +1,4 @@
+// Kernel Main
 U0 SysGlblsInit()
 {
   I64 i,j;
@@ -68,13 +69,13 @@ U0 SysGrInit()
   text.aux_font=sys_font_cyrillic;
   text.vga_alias	=dev.uncached_alias+VGAM_GRAPHICS;
   text.vga_text_alias	=dev.uncached_alias+VGAM_TEXT;
-  if (!Bt(&sys_run_level,RLf_VGA)) { //if text mode
+  if (!Bt(&sys_run_level,RLf_VGA)) { // if text mode
     text.cols=80;
     text.rows=25;
     MemSet(text.vga_text_alias,0,text.rows*text.cols<<1);
     text.border_chars[2] (I64)='ÄÍ³ºÚÉ¿»';
     text.border_chars[10](U32)='ÀÈÙ¼';
-  } else { //if 640x480 16 color
+  } else { // if 640x480 16 color
     text.cols=GR_WIDTH/FONT_WIDTH;
     text.rows=GR_HEIGHT/FONT_HEIGHT;
     OutU8(VGAP_IDX,VGAR_MAP_MASK);
@@ -95,22 +96,22 @@ U0 TimersInit()
   OutU8(0x40,SYS_TIMER0_PERIOD);
   OutU8(0x40,SYS_TIMER0_PERIOD>>8);
 
-  //High Precision Event Timer
-  if (PCIReadU16(0,31,0,0)==0x8086) {//Intel?
-//D31 F0, cfg 0xF0=RCBA of PCI-LPC Bridge
-    _d=PCIReadU32(0,31,0,0xF0)(U8 *)&~0x3FFF+0x3404; //HPET cfg
-//7	enable
-    //1:0 HPET is at 0xFED00000,0xFED01000, 0xFED02000 or 0xFED03000.
+  // High Precision Event Timer
+  if (PCIReadU16(0,31,0,0)==0x8086) {// Intel?
+// D31 F0, cfg 0xF0=RCBA of PCI-LPC Bridge
+    _d=PCIReadU32(0,31,0,0xF0)(U8 *)&~0x3FFF+0x3404; // HPET cfg
+// 7	enable
+    // 1:0 HPET is at 0xFED00000,0xFED01000, 0xFED02000 or 0xFED03000.
     *_d=*_d&3|0x80;
   }
 
   _q=dev.uncached_alias+HPET_GCAP_ID;
-  i=*_q; //i.u32[1]= period in femtoS (10e-15)
+  i=*_q; // i.u32[1]= period in femtoS (10e-15)
   if (100000<i.u32[1]<1000000000) {
     cnts.HPET_freq    =1000000000000000/i.u32[1];
     cnts.HPET_kHz_freq=1000000000000/i.u32[1];
     _q=dev.uncached_alias+HPET_GEN_CONF;
-    *_q|=1; //Enable counting
+    *_q|=1; // Enable counting
     cnts.HPET_initial=HPET;
   } else {
     cnts.HPET_freq=0;
@@ -120,7 +121,7 @@ U0 TimersInit()
 }
 
 U0 Reboot()
-{//Hardware reset.
+{// Hardware reset.
   CLI
   if (mp_cnt>1)
     MPHalt;
@@ -133,9 +134,9 @@ U0 Reboot()
 }
 
 U0 KMain()
-{//Continued from $LK,"KStart64.HC",A="FF:::/Kernel/KStart64.HC,I32 &KMain"$
+{// Continued from $LK,"KStart64.HC",A="FF:::/Kernel/KStart64.HC,I32 &KMain"$
   CBlkDev *bd;
-  OutU8(0x61,InU8(0x61)&~3); //Snd;
+  OutU8(0x61,InU8(0x61)&~3); // Snd;
   adam_task=Fs;
   BlkPoolsInit;
   SysGlblsInit;
@@ -154,26 +155,29 @@ U0 KMain()
   Core0Init;
   IntInit1;
 
-  //Before this point use $LK,"Snd",A="MN:Snd"$() and $LK,"Busy",A="MN:Busy"$()
-  //to debug.  After this point, use $LK,"RawPrint",A="MN:RawPrint"$()
+  // Before this point use $LK,"Snd",A="MN:Snd"$() and $LK,"Busy",A="MN:Busy"$()
+  // to debug.  After this point, use $LK,"RawPrint",A="MN:RawPrint"$()
   LBts(&sys_run_level,RLf_RAW);
-  "TempleOS V%5.3f\t%D %T\n\n",
-	sys_os_version,sys_compile_time,sys_compile_time;
+  BootLog(BL_INFO,"Kernel","TempleOS V%5.3f %D %T",
+	sys_os_version,sys_compile_time,sys_compile_time);
 
   TimersInit;
+  BootLog(BL_INFO,"Timers","HPET freq=%d, jiffy freq=%d",
+	cnts.HPET_freq,JIFFY_FREQ);
   if (BIOSTotalMem<ToI64(0.95*MEM_MIN_MEG*0x100000))
     RawPrint(4000,"!!! Requires $TX,"512Meg",D="DD_MEM_MIN_MEG"$ of RAM Memory !!!");
 
   IntsInit;
-  "Enable IRQ's\n";
+  BootLog(BL_INFO,"Ints","Enable IRQs");
   SetRFlags(RFLAGG_NORMAL);
   Busy(2000);
   IntInit2;
   LBts(&sys_run_level,RLf_INTERRUPTS);
 
   TimeCal;
+  BootLog(BL_INFO,"Timers","TimeCal done");
   BlkDevsInitAll;
-  "DskChg(':');\n";
+  BootLog(BL_INFO,"BlkDev","DskChg(':')");
   DskChg(':');
   #exe {
     StreamPrint("HomeSet(\"%s\");\n"
@@ -192,6 +196,7 @@ U0 KMain()
     }
   }
   LBts(&sys_run_level,RLf_BLKDEV);
+  BootLog(BL_INFO,"BlkDev","Block devices ready");
 
   #exe {
     if (!kernel_cfg->opts[CFG_NO_MP])
@@ -200,20 +205,23 @@ U0 KMain()
 	    "LBts(&sys_run_level,RLf_MP);");
   };
 
+  BootLog(BL_INFO,"Input","Keyboard and mouse init");
   KbdMsInit;
   MsInit;
   KbdInit;
   Spawn(&MsHardDrvrInstall);
 
-  "Loading Compiler\n";
+  BootLog(BL_INFO,"Compiler","Loading compiler");
   Cd("/Compiler");
-  Load("Compiler",LDF_SILENT);
+  Load("Compiler"); // Not silent, so the load is logged
   LBts(&sys_run_level,RLf_COMPILER);
+  BootLog(BL_INFO,"Compiler","Compiler loaded");
 
   DbgMode(OFF);
   cnts.time_stamp_freq_initial=TimeCal;
   Cd("/");
-  try ExeFile("StartOS"); //Continues $LK,"/StartOS.HC",A="FL:/StartOS.HC,1"$
+  BootLog(BL_INFO,"Boot","Running StartOS");
+  try ExeFile("StartOS"); // Continues $LK,"/StartOS.HC",A="FL:/StartOS.HC,1"$
   catch {
     Raw(ON);
     Silent(OFF);
@@ -223,7 +231,7 @@ U0 KMain()
   }
 
   LBts(&sys_run_level,RLf_ADAM_SERVER);
-  SrvTaskCont; //Never to return
+  SrvTaskCont; // Never to return
 }
 
 asm {	ALIGN	16,OC_NOP

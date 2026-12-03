@@ -44,6 +44,7 @@
 #include "KDefine"
 #include "Display"
 #include "KMisc"
+#include "BootLog"
 #include "KDbg"
 #include "KeyDev"
 #include "KExcept"

@@ -223,6 +223,8 @@ public extern U0 RawDm(I64 mS=100,U8 *addr,I64 cnt=0x80);
 extern U0 RawDr(CTask *task=NULL);
 public extern U0 RawPrint(I64 mS=100,U8 *fmt,...);
 public extern U0 RawPutChar(I64 ch);
+public extern U0 BootLog(I64 level,U8 *tag,U8 *fmt,...);
+public extern U0 BootLogDump();
 public extern U0 VGAFlush();
 
 #help_index "Debugging;Debugging/Debugger"

@@ -3538,14 +3538,21 @@ public class CSysFixedArea
 #define RWF_SHOW_DOLLAR	4
 #define RWF_SCROLL	8
 
+//BootLog() levels
+#define BL_DEBUG	0
+#define BL_INFO		1
+#define BL_WARN		2
+#define BL_ERR		3
+
 public class CTextGlbls
 {
-  I64	raw_col,raw_flags;
+  I64	raw_col,raw_flags,raw_attr; //raw_attr is BG<<4+FG, 0=default
   U8	*raw_scrn_image;
   I64	rows,cols;		//Use TEXT_ROWS,TEXT_COLS
   U64	*font,*aux_font;
   U8	*vga_alias,*vga_text_alias;
   U8	border_chars[16];
+  U8	raw_row_attr[64]; //FG color of each raw row, used when scrolling
 };
 
 #define FONT_WIDTH	8

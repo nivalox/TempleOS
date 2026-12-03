@@ -1,12 +1,15 @@
+// Display
 U0 RawPutChar(I64 ch)
 {/*For RAW output during boot and in debugger.
+
+Color comes from text.raw_attr (BG<<4+FG, 0 is white on black).
 
 See $LK,"GrUpdateTextFG",A="MN:GrUpdateTextFG"$ for
 the normal scrn text output routine.
 
 See also $LK,"GrUpdateScrn",A="MN:GrUpdateScrn"$().
 */
-  I64 i,row,col;
+  I64 i,j,row,col,attr,fg;
   U8 *ptr,*ptr1,*ptr2;
 
   if (!(text.raw_flags&RWF_SHOW_DOLLAR)) {
@@ -26,7 +29,7 @@ See also $LK,"GrUpdateScrn",A="MN:GrUpdateScrn"$().
     if (text.raw_flags&RWF_IN_DOLLAR)
       return;
   }
-  if (ch=='\t') {
+  if (ch=='	') {
     RawPutChar(CH_SPACE);
     while (text.raw_col & 7)
       RawPutChar(CH_SPACE);
@@ -42,7 +45,10 @@ See also $LK,"GrUpdateScrn",A="MN:GrUpdateScrn"$().
   } else if (Bt(char_bmp_displayable,ch)) {
     row=text.raw_col/text.cols%text.rows;
     col=text.raw_col%text.cols;
-    if (!Bt(&sys_run_level,RLf_VGA)) { //if text mode
+    attr=text.raw_attr;
+    if (!attr)
+      attr=BLACK<<4+WHITE;
+    if (!Bt(&sys_run_level,RLf_VGA)) { // If text mode
       if (text.raw_flags&RWF_SCROLL && text.raw_col && !row && !col) {
 	MemCpy(text.vga_text_alias,text.vga_text_alias+text.cols*2,
 	      text.cols*(text.rows-1)*2);
@@ -52,33 +58,60 @@ See also $LK,"GrUpdateScrn",A="MN:GrUpdateScrn"$().
       }
       ptr=text.vga_text_alias+(row*text.cols+col)*2;
       ptr[0]=ch;
-      ptr[1]=BLACK<<4+WHITE;
+      ptr[1]=attr;
     } else {
-      OutU8(VGAP_IDX,VGAR_MAP_MASK);
-      OutU8(VGAP_DATA,0x0F); //All planes -- WHITE
+      fg=attr&15; // VGA planes are lit by the FG bits, BG is always black
+      if (!fg)
+	fg=WHITE;
       if (text.raw_flags&RWF_SCROLL && text.raw_col && !row && !col) {
-//Scroll cached image
+// Scroll cached image
 	MemCpy(text.raw_scrn_image,
 	      text.raw_scrn_image+GR_WIDTH*FONT_HEIGHT>>3,
 	      GR_WIDTH*(GR_HEIGHT-FONT_HEIGHT)>>3);
 	MemSet(text.raw_scrn_image+GR_WIDTH*(GR_HEIGHT-FONT_HEIGHT)>>3,0,
 	      GR_WIDTH*FONT_HEIGHT>>3);
-
-	MemCpy(text.vga_alias,text.raw_scrn_image,GR_WIDTH*GR_HEIGHT>>3);
+	MemCpy(text.raw_row_attr,text.raw_row_attr+1,text.rows-1);
+	text.raw_row_attr[text.rows-1]=0;
+// Repaint each row in its own color, since the cache is 1 bit per pixel
+	for (i=0;i<text.rows;i++) {
+	  j=text.raw_row_attr[i];
+	  if (!j)
+	    j=WHITE;
+	  ptr=text.vga_alias+i*GR_WIDTH*FONT_HEIGHT>>3;
+	  ptr1=text.raw_scrn_image+i*GR_WIDTH*FONT_HEIGHT>>3;
+	  OutU8(VGAP_IDX,VGAR_MAP_MASK);
+	  OutU8(VGAP_DATA,j);
+	  MemCpy(ptr,ptr1,GR_WIDTH*FONT_HEIGHT>>3);
+	  OutU8(VGAP_DATA,~j&0x0F);
+	  MemSet(ptr,0,GR_WIDTH*FONT_HEIGHT>>3);
+	}
 	text.raw_col-=text.cols;
 	row=text.rows-1;
       }
+      text.raw_row_attr[row]=fg;
       PUSHFD
       CLI
       ptr=ptr1=col+row*GR_WIDTH*FONT_HEIGHT>>3;
       ptr+=text.vga_alias;
-      ptr1+=text.raw_scrn_image; //Write to cached image as well
+      ptr1+=text.raw_scrn_image; // Write to cached image as well
       ptr2=&text.font[ch&255];
+      OutU8(VGAP_IDX,VGAR_MAP_MASK);
+      OutU8(VGAP_DATA,fg); // Planes of the glyph's color get the glyph
       for (i=0;i<FONT_HEIGHT;i++) {
 	*ptr=*ptr1=rev_bits_table[*ptr2++];
 	ptr+=GR_WIDTH>>3;
 	ptr1+=GR_WIDTH>>3;
       }
+      if (fg!=WHITE) {
+	ptr=col+row*GR_WIDTH*FONT_HEIGHT>>3;
+	ptr+=text.vga_alias;
+	OutU8(VGAP_DATA,~fg&0x0F); // Other planes are cleared
+	for (i=0;i<FONT_HEIGHT;i++) {
+	  *ptr=0;
+	  ptr+=GR_WIDTH>>3;
+	}
+      }
+      OutU8(VGAP_DATA,0x0F); // Leave all planes enabled like before
       POPFD
     }
     text.raw_col++;
@@ -86,14 +119,14 @@ See also $LK,"GrUpdateScrn",A="MN:GrUpdateScrn"$().
 }
 
 U0 VGAFlush()
-{//Flush winmgr vga cache, so updates whole scrn.
+{// Flush winmgr vga cache, so updates whole scrn.
   LBts(&sys_semas[SEMA_FLUSH_VGA_IMAGE],0);
 }
 
 U0 WinDerivedValsUpdate(CTask *task)
-{//Those things calculated from other variables.
+{// Those things calculated from other variables.
   if (!task) task=Fs;
-  //Assert: This is called with TASKf_TASK_LOCK set
+  // Assert: This is called with TASKf_TASK_LOCK set
   PUSHFD
   CLI
   task->win_width =task->win_right-task->win_left+1;
@@ -108,7 +141,7 @@ U0 WinDerivedValsUpdate(CTask *task)
 }
 
 Bool WinInside(I64 x,I64 y,CTask *task=NULL,I64 border=0)
-{//Is pixel (x,y) inside task's win? Border to FONT_WIDTH.
+{// Is pixel (x,y) inside task's win? Border to FONT_WIDTH.
   if (!task) task=Fs;
   if (TaskValidate(task) && Bt(&task->display_flags,DISPLAYf_SHOW)) {
     if (Bt(&task->display_flags,DISPLAYf_NO_BORDER))
