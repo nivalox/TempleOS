@@ -1,0 +1,127 @@
+# Make Base Image
+# Installs TempleOS onto a blank disk inside QEMU by sending the keystrokes for the
+# VM install wizard, then publishes the disk as the "ci-base" release that
+# build-iso.yml needs. Run it once. If it fails, open the screenshots in the artifact.
+
+name: Make Base Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      iso_url:
+        description: URL of the official TempleOS ISO
+        default: https://templeos.org/Downloads/TempleOS.ISO
+
+permissions:
+  contents: write
+
+jobs:
+  base:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils imagemagick xz-utils
+
+      - name: Download ISO
+        run: |
+          mkdir -p out/shots
+          curl -fL -o TempleOS.iso "${{ inputs.iso_url }}"
+          ls -l TempleOS.iso
+
+      - name: Install TempleOS in QEMU
+        run: |
+          qemu-img create -f raw base.img 2G
+          qemu-system-x86_64 -m 1024 -accel kvm -accel tcg \
+            -cdrom TempleOS.iso -boot d \
+            -drive file=base.img,format=raw,if=ide,index=0 \
+            -monitor unix:/tmp/mon,server,nowait \
+            -display none -no-reboot &
+          export QPID=$!
+          cat > keys.py <<'PY'
+          import os, socket, sys, time
+
+          SHIFT = {'"': 'apostrophe', ':': 'semicolon', '(': '9', ')': '0', '_': 'minus',
+                   '<': 'comma', '>': 'dot', '+': 'equal', '%': '5', '*': '8', '?': 'slash'}
+          PLAIN = {'/': 'slash', '.': 'dot', ';': 'semicolon', "'": 'apostrophe', ',': 'comma',
+                   '=': 'equal', '-': 'minus', ' ': 'spc', '\n': 'ret'}
+          pid = int(os.environ['QPID'])
+          shots = 0
+
+          def alive():
+              try:
+                  with open('/proc/%d/stat' % pid) as f:
+                      return f.read().rsplit(')', 1)[1].split()[0] != 'Z'
+              except OSError:
+                  return False
+
+          def mon(cmd):
+              try:
+                  s = socket.socket(socket.AF_UNIX)
+                  s.connect('/tmp/mon')
+                  s.settimeout(1)
+                  try: s.recv(4096)
+                  except Exception: pass
+                  s.sendall((cmd + '\n').encode())
+                  time.sleep(0.15)
+                  s.close()
+              except Exception as e:
+                  print('monitor:', e)
+
+          def key(c):
+              if c.isupper(): return 'shift-' + c.lower()
+              if c in SHIFT: return 'shift-' + SHIFT[c]
+              return PLAIN.get(c, c)
+
+          def typ(text):
+              for c in text:
+                  mon('sendkey ' + key(c))
+                  time.sleep(0.12)
+
+          def shot():
+              global shots
+              mon('screendump out/shots/%03d.ppm' % shots)
+              shots += 1
+
+          def wait(sec):
+              end = time.time() + sec
+              while time.time() < end and alive():
+                  shot()
+                  time.sleep(min(30, max(0, end - time.time())))
+          PY
+          cat > run.py <<'PY'
+          exec(open('keys.py').read())
+          wait(90)                 # Live CD boots
+          typ('y')                 # Install onto hard drive?
+          wait(10)
+          typ('y')                 # Installing inside a virtual machine?
+          wait(10)
+          typ(' ')                 # Press a key, the wizard then runs by itself
+          for i in range(30):      # Answer "Reboot Now" once the wizard finishes
+              wait(60)
+              if not alive(): break
+              if i >= 4: typ('y')
+          PY
+          timeout 40m python3 run.py || true
+          kill $QPID 2>/dev/null || true
+          mogrify -format png out/shots/*.ppm && rm out/shots/*.ppm
+          xz -T0 base.img
+          ls -l base.img.xz
+
+      - name: Publish ci-base release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ci-base -y --cleanup-tag || true
+          gh release create ci-base base.img.xz --title "CI base image" \
+            --notes "TempleOS install used by build-iso.yml. Made by Make Base Image."
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: base-screenshots
+          path: out/
+          if-no-files-found: ignore
