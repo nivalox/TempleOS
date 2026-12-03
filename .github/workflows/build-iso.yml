@@ -27,7 +27,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 mtools dosfstools fdisk imagemagick xz-utils
+          sudo apt-get install -y qemu-system-x86 dosfstools fdisk imagemagick xz-utils
 
       - name: Fetch base image
         env:
@@ -96,7 +96,13 @@ jobs:
           CIBuild;
           HC
           sed -i 's/^#define CI_DRV .*/#define CI_DRV "${{ inputs.drive_letter }}"/' stage/repo/Misc/CIBuild.HC
-          mcopy -s -i ci.img@@1M stage/repo ::/
+          # Copy with the kernel's FAT driver, it is more dependable than mtools
+          mkdir -p mnt
+          sudo mount -o loop,offset=1048576,sizelimit=1072693248 ci.img mnt
+          sudo rsync -rt stage/repo mnt/
+          sudo sync
+          sudo ls mnt/repo | head -30
+          sudo umount mnt
 
       - name: Build in QEMU
         run: |
@@ -174,8 +180,13 @@ jobs:
 
       - name: Extract ISO
         run: |
-          mcopy -i ci.img@@1M ::/OUT.ISO out/TempleOS.iso
-          mcopy -i ci.img@@1M ::/CI.LOG out/ci.log || true
+          mkdir -p mnt out
+          sudo mount -o loop,ro,offset=1048576,sizelimit=1072693248 ci.img mnt
+          sudo ls -l mnt
+          sudo cp mnt/CI.LOG out/ci.log || true
+          sudo cp mnt/OUT.ISO out/TempleOS.iso
+          sudo umount mnt
+          sudo chown -R "$USER" out
           ls -l out
 
       - name: Upload
