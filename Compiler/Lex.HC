@@ -1,4 +1,5 @@
 // Lexer
+
 CLexFile *LexFilePush(CCmpCtrl *cc)
 {//#include file push.
   CLexFile *res=CAlloc(sizeof(CLexFile));
